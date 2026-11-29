@@ -746,13 +746,13 @@ public abstract class HttpMessageDecoder extends ReplayingDecoder<Object, HttpMe
         int cStart;
         int cEnd;
 
-        aStart = findNonWhitespace(sb, 0);
+        aStart = findNonWhitespace(sb, 0, false);
         aEnd = findWhitespace(sb, aStart);
 
-        bStart = findNonWhitespace(sb, aEnd);
+        bStart = findNonWhitespace(sb, aEnd, false);
         bEnd = findWhitespace(sb, bStart);
 
-        cStart = findNonWhitespace(sb, bEnd);
+        cStart = findNonWhitespace(sb, bEnd, false);
         cEnd = findEndOfString(sb);
 
         return new String[] {
@@ -769,7 +769,7 @@ public abstract class HttpMessageDecoder extends ReplayingDecoder<Object, HttpMe
         int valueStart;
         int valueEnd;
 
-        nameStart = findNonWhitespace(sb, 0);
+        nameStart = findNonWhitespace(sb, 0, true);
         for (nameEnd = nameStart; nameEnd < length; nameEnd ++) {
             char ch = sb.charAt(nameEnd);
             if (ch == ':' || Character.isWhitespace(ch)) {
@@ -783,13 +783,20 @@ public abstract class HttpMessageDecoder extends ReplayingDecoder<Object, HttpMe
         }
 
         for (colonEnd = nameEnd; colonEnd < length; colonEnd ++) {
-            if (sb.charAt(colonEnd) == ':') {
+            char ch = sb.charAt(colonEnd);
+            if (ch == ':') {
                 colonEnd ++;
                 break;
+            } else if (!isOWS(ch)) {
+                // Only OWS (SP / HTAB) is allowed between the header name
+                // and the colon. See GHSA-wx5j-54mm-rqqq and RFC 7230 3.2.4.
+                throw new IllegalArgumentException(
+                        "Invalid separator, only a single space or horizontal tab allowed," +
+                        " but received a '" + ch + "' (0x" + Integer.toHexString(ch) + ")");
             }
         }
 
-        valueStart = findNonWhitespace(sb, colonEnd);
+        valueStart = findNonWhitespace(sb, colonEnd, true);
         if (valueStart == length) {
             return new String[] {
                     sb.substring(nameStart, nameEnd),
@@ -804,14 +811,24 @@ public abstract class HttpMessageDecoder extends ReplayingDecoder<Object, HttpMe
         };
     }
 
-    private static int findNonWhitespace(String sb, int offset) {
-        int result;
-        for (result = offset; result < sb.length(); result ++) {
-            if (!Character.isWhitespace(sb.charAt(result))) {
-                break;
+    private static int findNonWhitespace(String sb, int offset, boolean validateOWS) {
+        for (int result = offset; result < sb.length(); result ++) {
+            char c = sb.charAt(result);
+            if (!Character.isWhitespace(c)) {
+                return result;
+            } else if (validateOWS && !isOWS(c)) {
+                // Only OWS (SP / HTAB) is allowed around a header name.
+                // See GHSA-wx5j-54mm-rqqq and RFC 7230 section 3.2.3.
+                throw new IllegalArgumentException(
+                        "Invalid separator, only a single space or horizontal tab allowed," +
+                        " but received a '" + c + "' (0x" + Integer.toHexString(c) + ")");
             }
         }
-        return result;
+        return sb.length();
+    }
+
+    private static boolean isOWS(char c) {
+        return c == ' ' || c == 0x09;
     }
 
     private static int findWhitespace(String sb, int offset) {
